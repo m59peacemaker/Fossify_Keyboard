@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Run what upstream's PR workflow runs (FossifyOrg/.github pr.yml): unit tests,
+# detekt and Android lint. Extra arguments are passed on to Gradle.
+set -euo pipefail
+exec "$(dirname "${BASH_SOURCE[0]}")/gw" :app:testFossDebugUnitTest detekt lint "$@"

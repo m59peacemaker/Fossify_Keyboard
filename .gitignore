@@ -1,0 +1,7 @@
+# Provisioned by bootstrap.sh; reproducible from versions.env.
+/jdk/
+/android-sdk/
+/android-user-home/
+/gradle-home/
+/m2/
+/downloads/

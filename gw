@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Run a checkout's Gradle wrapper with the toolchain in this directory.
+#
+#   local/gw assembleFossDebug
+#
+# Builds the git worktree you are standing in; outside one (or inside local/
+# itself) it builds the checkout that contains this directory.
+set -euo pipefail
+
+LOCAL_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$LOCAL_ROOT/env.sh"
+
+if [ ! -x "$JAVA_HOME/bin/java" ] || [ ! -d "$ANDROID_HOME/platforms" ]; then
+    echo "toolchain not provisioned: run $LOCAL_ROOT/bootstrap.sh" >&2
+    exit 1
+fi
+
+project=$(git rev-parse --show-toplevel 2> /dev/null || true)
+if [ -z "$project" ] || [ ! -x "$project/gradlew" ]; then
+    project=$(dirname "$LOCAL_ROOT")
+fi
+
+cd "$project"
+exec ./gradlew "$@"
