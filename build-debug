@@ -1,0 +1,11 @@
+#!/bin/sh
+# Builds the debug APK of the branch that is checked out, and copies it to local/build: scripts/build-debug. It is the foss flavor, as upstream's CI builds it, signed with the debug key in local/android: the package org.fossify.keyboard.debug, which installs beside a released Fossify Keyboard.
+set -eu
+cd "$(dirname "$0")/.."
+scripts/gradle assembleFossDebug
+mkdir -p local/build
+
+for apk in app/build/outputs/apk/foss/debug/*.apk; do
+  cp "$apk" local/build/
+  echo "local/build/$(basename "$apk")"
+done
