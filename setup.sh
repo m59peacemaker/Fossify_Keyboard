@@ -33,14 +33,18 @@ done
 
 mkdir -p local/dl local/toolchain local/android local/m2 "$GRADLE_USER_HOME"
 
-# Fetches a URL into local/dl under a name, unless it is there, checked against its checksum: fetch URL sha256|sha1 CHECKSUM NAME. A download takes its name only once it is whole and its checksum right.
+# Fetches a URL into local/dl under a name, unless a file of that name is there, and checks the file against its checksum either way: fetch URL sha256|sha1 CHECKSUM NAME. A download takes its name only once it is whole, and a file with the wrong checksum is set aside, so that the next run fetches it again.
 fetch() {
   file=local/dl/$4
   if [ ! -f "$file" ]; then
     echo "fetching $1"
     curl -fL --retry 3 -sS -o "$file.part" "$1"
-    echo "$3  $file.part" | "$2sum" -c - > /dev/null 2>&1 || stop "$1 does not have the checksum scripts/pins.txt gives"
     mv "$file.part" "$file"
+  fi
+
+  if ! echo "$3  $file" | "$2sum" -c - > /dev/null 2>&1; then
+    mv "$file" "$file.rejected"
+    stop "$file does not have the checksum scripts/pins.txt gives, and is now $file.rejected"
   fi
 }
 
