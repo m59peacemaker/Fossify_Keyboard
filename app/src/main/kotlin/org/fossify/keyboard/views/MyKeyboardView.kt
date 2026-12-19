@@ -42,6 +42,7 @@ import androidx.core.animation.doOnEnd
 import androidx.core.animation.doOnStart
 import androidx.core.view.ViewCompat
 import androidx.core.view.children
+import androidx.core.view.isVisible
 import androidx.core.view.updateMarginsRelative
 import androidx.emoji2.text.EmojiCompat
 import androidx.emoji2.text.EmojiCompat.EMOJI_SUPPORTED
@@ -106,7 +107,11 @@ import org.fossify.keyboard.helpers.MyKeyboard.Companion.KEYCODE_SYMBOLS_MODE_CH
 import org.fossify.keyboard.helpers.RECENTLY_USED_EMOJIS
 import org.fossify.keyboard.helpers.ShiftState
 import org.fossify.keyboard.helpers.cachedVNTelexData
+import org.fossify.keyboard.helpers.centerX
+import org.fossify.keyboard.helpers.centerY
+import org.fossify.keyboard.helpers.closestIndex
 import org.fossify.keyboard.helpers.getCategoryIconRes
+import org.fossify.keyboard.helpers.neighborIndex
 import org.fossify.keyboard.helpers.parseRawEmojiSpecsFile
 import org.fossify.keyboard.helpers.parseRawJsonSpecsFile
 import org.fossify.keyboard.interfaces.OnKeyboardActionListener
@@ -203,6 +208,21 @@ class MyKeyboardView @JvmOverloads constructor(
     private val mSpaceMoveThreshold: Int
     private var ignoreTouches = false
 
+    private var mGamepadFocusIndex = NOT_A_KEY
+    private var mGamepadPressedIndex = NOT_A_KEY
+
+    // a layout change puts the focus on the key closest to this point, which is the point the last move aimed for
+    private var mGamepadAnchorX = 0
+    private var mGamepadAnchorY = 0
+
+    // the key that is drawn as pressed for a moment after a controller button typed it
+    private var mGamepadFlashedKey: MyKeyboard.Key? = null
+    private val mEndGamepadKeyFlash = Runnable { endGamepadKeyFlash() }
+    private val mGamepadFocusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = resources.getDimension(R.dimen.one_dp) * 2
+    }
+
     private var mKeyBackground: Drawable? = null
     private var mShowKeyBorders: Boolean = false
     private var mUsingSystemTheme: Boolean = true
@@ -243,6 +263,7 @@ class MyKeyboardView @JvmOverloads constructor(
         private const val DEBOUNCE_TIME = 70
         private const val REPEAT_INTERVAL = 50 // ~20 keys per second
         private const val REPEAT_START_DELAY = 400
+        private const val GAMEPAD_KEY_FLASH_DURATION = 120L
         private val LONGPRESS_TIMEOUT = ViewConfiguration.getLongPressTimeout()
     }
 
@@ -343,9 +364,12 @@ class MyKeyboardView @JvmOverloads constructor(
 
         closeClipboardManager()
         removeMessages()
+        val hadGamepadFocus = mGamepadFocusIndex in mKeys.indices
         mKeyboard = keyboard
         val keys = mKeyboard!!.mKeys
         mKeys = keys!!.toMutableList() as ArrayList<MyKeyboard.Key>
+        mGamepadPressedIndex = NOT_A_KEY
+        mGamepadFocusIndex = if (hadGamepadFocus) mKeys.closestIndex(mGamepadAnchorX, mGamepadAnchorY) else NOT_A_KEY
         requestLayout()
         mKeyboardChanged = true
         invalidateAllKeys()
@@ -816,6 +840,10 @@ class MyKeyboardView @JvmOverloads constructor(
                     canvas.translate(-drawableX.toFloat(), -drawableY.toFloat())
                 }
             }
+
+            if (i == mGamepadFocusIndex) {
+                drawGamepadFocus(key, canvas)
+            }
             canvas.translate(-key.x.toFloat(), -key.y.toFloat())
         }
 
@@ -867,6 +895,28 @@ class MyKeyboardView @JvmOverloads constructor(
 
         canvas.translate(key.x.toFloat(), key.y.toFloat())
         keyBackground.draw(canvas)
+    }
+
+    /** The canvas must be translated to the origin of [key]. */
+    private fun drawGamepadFocus(key: MyKeyboard.Key, canvas: Canvas) {
+        val isEnter = key.code == KEYCODE_ENTER
+        val isBordered = mShowKeyBorders || !isEnter
+        var insetX = resources.getDimension(R.dimen.tiny_margin)
+        var insetY = resources.getDimension(if (isBordered) R.dimen.small_margin else R.dimen.medium_margin)
+        var radius = resources.getDimension(if (isBordered) R.dimen.medium_margin else R.dimen.activity_margin)
+        if (isEnter) {
+            // the keyboard behind the enter key can have the outline's color, so the outline is inside the key's fill
+            val inset = resources.getDimension(R.dimen.small_margin)
+            insetX += inset
+            insetY += inset
+            radius -= inset
+        }
+
+        // the outline has the color of the key's label or icon, which every theme sets apart from the key
+        mGamepadFocusPaint.color = if (isEnter) mPrimaryColor.getContrastColor() else mTextColor
+        canvas.drawRoundRect(
+            insetX, insetY, key.width - insetX, key.height - insetY, radius, radius, mGamepadFocusPaint
+        )
     }
 
     private fun getSpaceKeyBackground(): Drawable? {
@@ -1175,7 +1225,7 @@ class MyKeyboardView @JvmOverloads constructor(
         }
 
         val popupKey = mKeys[mCurrentKey]
-        val result = onLongPress(popupKey, me)
+        val result = onLongPress(popupKey, me.x)
         if (result) {
             mAbortKey = true
             showPreview(NOT_A_KEY)
@@ -1188,10 +1238,11 @@ class MyKeyboardView @JvmOverloads constructor(
      * Called when a key is long pressed. By default this will open any popup keyboard associated with this key through the attributes
      * popupLayout and popupCharacters.
      * @param popupKey the key that was long pressed
+     * @param touchX where the key was pressed, used to preselect the popup key above that spot
      * @return true if the long press is handled, false otherwise. Subclasses should call the method on the base class if the subclass doesn't wish to
      * handle the call.
      */
-    private fun onLongPress(popupKey: MyKeyboard.Key, me: MotionEvent): Boolean {
+    private fun onLongPress(popupKey: MyKeyboard.Key, touchX: Float): Boolean {
         if (popupKey.code == KEYCODE_SPACE) {
             return onSpaceBarLongPressed()
         } else if (popupKey.code == KEYCODE_EMOJI_OR_LANGUAGE) {
@@ -1262,7 +1313,7 @@ class MyKeyboardView @JvmOverloads constructor(
 
                 val keysCnt = mMiniKeyboard!!.mKeys.size
                 var selectedKeyIndex =
-                    Math.floor((me.x - miniKeyboardX) / popupKeyWidth.toDouble()).toInt()
+                    Math.floor((touchX - miniKeyboardX) / popupKeyWidth.toDouble()).toInt()
                 if (keysCnt > MAX_KEYS_PER_MINI_ROW) {
                     selectedKeyIndex += MAX_KEYS_PER_MINI_ROW
                 }
@@ -1291,6 +1342,12 @@ class MyKeyboardView @JvmOverloads constructor(
 
     override fun onTouchEvent(me: MotionEvent): Boolean {
         val action = me.action
+
+        if (action == MotionEvent.ACTION_DOWN) {
+            // only a game controller can have left a popup open before a touch starts
+            dismissPopupKeyboard()
+            clearGamepadFocus()
+        }
 
         if (ignoreTouches) {
             if (action == MotionEvent.ACTION_UP) {
@@ -1354,13 +1411,7 @@ class MyKeyboardView @JvmOverloads constructor(
                     }
                 }
 
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    mMiniKeyboard?.mKeys?.firstOrNull { it.focused }?.apply {
-                        mOnKeyboardActionListener!!.onKey(code)
-                    }
-                    mMiniKeyboardSelectedKeyIndex = -1
-                    dismissPopupKeyboard()
-                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> commitMiniKeyboardSelection()
             }
         }
 
@@ -1577,6 +1628,180 @@ class MyKeyboardView @JvmOverloads constructor(
         mLastX = touchX
         mLastY = touchY
         return true
+    }
+
+    private fun commitMiniKeyboardSelection() {
+        mMiniKeyboard?.mKeys?.firstOrNull { it.focused }?.apply {
+            mOnKeyboardActionListener!!.onKey(code)
+        }
+        mMiniKeyboardSelectedKeyIndex = -1
+        dismissPopupKeyboard()
+    }
+
+    fun gamepadMove(dx: Int, dy: Int) {
+        if (isPanelOpen()) {
+            return
+        }
+
+        val miniKeyboard = mMiniKeyboard
+        if (mMiniKeyboardOnScreen && miniKeyboard != null) {
+            val keys = miniKeyboard.mKeys
+            val selected = keys.indexOfFirst { it.focused }
+            val anchorX = keys.getOrNull(selected)?.centerX ?: 0
+            mMiniKeyboardSelectedKeyIndex = keys.neighborIndex(selected, dx, dy, anchorX)
+            keys.forEachIndexed { index, key -> key.focused = index == mMiniKeyboardSelectedKeyIndex }
+            miniKeyboard.invalidateAllKeys()
+        } else if (!revealGamepadFocus()) {
+            val index = mKeys.neighborIndex(mGamepadFocusIndex, dx, dy, mGamepadAnchorX)
+            setGamepadFocus(index, keepAnchorX = dy != 0)
+        }
+    }
+
+    fun gamepadSelectDown(repeatCount: Int) {
+        if (isPanelOpen()) {
+            return
+        }
+
+        val pressedKey = mKeys.getOrNull(mGamepadPressedIndex)
+        if (repeatCount > 0) {
+            if (pressedKey?.repeatsForGamepad() == true) {
+                mOnKeyboardActionListener?.onKey(pressedKey.code)
+            } else if (pressedKey?.opensPopupKeyboard() == true) {
+                cancelGamepadPress()
+                onLongPress(pressedKey, pressedKey.centerX.toFloat())
+            }
+        } else if (mMiniKeyboardOnScreen) {
+            commitMiniKeyboardSelection()
+            mOnKeyboardActionListener?.onActionUp()
+        } else if (!revealGamepadFocus()) {
+            val key = mKeys[mGamepadFocusIndex]
+            mGamepadPressedIndex = mGamepadFocusIndex
+            key.pressed = true
+            invalidateKey(mGamepadFocusIndex)
+            mOnKeyboardActionListener?.onPress(key.code)
+            if (key.repeatsForGamepad()) {
+                mOnKeyboardActionListener?.onKey(key.code)
+            }
+        }
+    }
+
+    fun gamepadSelectUp() {
+        val key = mKeys.getOrNull(mGamepadPressedIndex) ?: return
+        cancelGamepadPress()
+        if (!key.repeatsForGamepad()) {
+            mOnKeyboardActionListener?.onKey(key.code)
+        }
+        mOnKeyboardActionListener?.onActionUp()
+    }
+
+    fun cancelGamepadPress() {
+        mKeys.getOrNull(mGamepadPressedIndex)?.pressed = false
+        invalidateKey(mGamepadPressedIndex)
+        mGamepadPressedIndex = NOT_A_KEY
+    }
+
+    /** [onKey] stands in for the listener's onKey if a controller's press of the key must differ from a touch. */
+    fun gamepadPressKey(code: Int, isRepeat: Boolean, onKey: (() -> Unit)? = null) {
+        val listener = mOnKeyboardActionListener
+        if (listener == null || mMiniKeyboardOnScreen || mKeys.none { it.code == code }) {
+            return
+        }
+
+        if (!isRepeat) {
+            listener.onPress(code)
+        }
+        if (onKey != null) onKey() else listener.onKey(code)
+        listener.onActionUp()
+        // after the press, because the press can replace the layout and the key with the layout
+        flashGamepadKey(code)
+    }
+
+    fun gamepadToggleCapsLock() {
+        val keyboard = mKeyboard
+        if (keyboard == null || mMiniKeyboardOnScreen) {
+            return
+        }
+
+        val isLocked = keyboard.mShiftState == ShiftState.ON_PERMANENT
+        keyboard.mShiftState = if (isLocked) ShiftState.OFF else ShiftState.ON_PERMANENT
+        invalidateAllKeys()
+        flashGamepadKey(MyKeyboard.KEYCODE_SHIFT)
+    }
+
+    private fun flashGamepadKey(code: Int) {
+        val index = mKeys.indexOfFirst { it.code == code }
+        val key = mKeys.getOrNull(index) ?: return
+        if (key !== mGamepadFlashedKey) {
+            endGamepadKeyFlash()
+            mGamepadFlashedKey = key
+            key.pressed = true
+            invalidateKey(index)
+        }
+
+        // each repeat of a held button postpones the end, so the key stays pressed until the repeats stop
+        removeCallbacks(mEndGamepadKeyFlash)
+        postDelayed(mEndGamepadKeyFlash, GAMEPAD_KEY_FLASH_DURATION)
+    }
+
+    private fun endGamepadKeyFlash() {
+        removeCallbacks(mEndGamepadKeyFlash)
+        val key = mGamepadFlashedKey ?: return
+        mGamepadFlashedKey = null
+        key.pressed = false
+        invalidateKey(mKeys.indexOf(key))
+    }
+
+    /** @return whether anything was open to close */
+    fun gamepadBack(): Boolean {
+        when {
+            mMiniKeyboardOnScreen -> dismissPopupKeyboard()
+            mEmojiPaletteHolder?.isVisible == true -> closeEmojiPalette()
+            mClipboardManagerHolder?.isVisible == true -> closeClipboardManager()
+            else -> return false
+        }
+        return true
+    }
+
+    // the emoji palette and the clipboard manager cover the keys, so the keys take no controller input under them
+    private fun isPanelOpen() = mEmojiPaletteHolder?.isVisible == true || mClipboardManagerHolder?.isVisible == true
+
+    /** @return true if the focus was hidden: the input that shows the focus should then do nothing else */
+    private fun revealGamepadFocus(): Boolean {
+        if (mGamepadFocusIndex in mKeys.indices) {
+            return false
+        }
+
+        setGamepadFocus(mKeys.closestIndex(width / 2, height / 2))
+        return true
+    }
+
+    private fun setGamepadFocus(index: Int, keepAnchorX: Boolean = false) {
+        val oldIndex = mGamepadFocusIndex
+        mGamepadFocusIndex = index
+        val key = mKeys.getOrNull(index)
+        if (key != null) {
+            mGamepadAnchorY = key.centerY
+            if (!keepAnchorX) {
+                mGamepadAnchorX = key.centerX
+            }
+        }
+        invalidateKey(oldIndex)
+        invalidateKey(index)
+    }
+
+    private fun clearGamepadFocus() {
+        if (mGamepadFocusIndex != NOT_A_KEY) {
+            cancelGamepadPress()
+            setGamepadFocus(NOT_A_KEY)
+        }
+    }
+
+    // the space bar is marked repeatable for its cursor swipe, and a held space bar types nothing
+    private fun MyKeyboard.Key.repeatsForGamepad() = repeatable && code != KEYCODE_SPACE
+
+    // a long press of space or of the emoji key does something other than open a popup keyboard
+    private fun MyKeyboard.Key.opensPopupKeyboard(): Boolean {
+        return popupResId != 0 && code != KEYCODE_SPACE && code != KEYCODE_EMOJI_OR_LANGUAGE
     }
 
     private fun repeatKey(): Boolean {
@@ -1901,6 +2126,7 @@ class MyKeyboardView @JvmOverloads constructor(
             mPreviewPopup.dismiss()
         }
         removeMessages()
+        endGamepadKeyFlash()
         dismissPopupKeyboard()
         mBuffer = null
         mCanvas = null

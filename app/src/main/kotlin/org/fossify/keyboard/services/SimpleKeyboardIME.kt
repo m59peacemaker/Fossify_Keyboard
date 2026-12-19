@@ -22,6 +22,7 @@ import android.text.InputType.TYPE_NULL
 import android.text.TextUtils
 import android.util.Size
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.CursorAnchorInfo
@@ -73,6 +74,7 @@ import org.fossify.keyboard.extensions.getKeyboardLanguageText
 import org.fossify.keyboard.extensions.getSelectedLanguagesSorted
 import org.fossify.keyboard.extensions.getStrokeColor
 import org.fossify.keyboard.extensions.safeStorageContext
+import org.fossify.keyboard.helpers.GamepadInputHandler
 import org.fossify.keyboard.helpers.HEIGHT_PERCENTAGE
 import org.fossify.keyboard.helpers.KEYBOARD_LANGUAGE
 import org.fossify.keyboard.helpers.LANGUAGE_ARABIC
@@ -156,6 +158,49 @@ class SimpleKeyboardIME : InputMethodService(), OnKeyboardActionListener, Shared
 
     private lateinit var binding: KeyboardViewKeyboardBinding
 
+    private val gamepadInputHandler = GamepadInputHandler(object : GamepadInputHandler.Listener {
+        override fun onMove(dx: Int, dy: Int) {
+            keyboardView?.gamepadMove(dx, dy)
+        }
+
+        override fun onSelectDown(repeatCount: Int) {
+            keyboardView?.gamepadSelectDown(repeatCount)
+        }
+
+        override fun onSelectUp() {
+            keyboardView?.gamepadSelectUp()
+        }
+
+        override fun onBack() {
+            if (keyboardView?.gamepadBack() != true) {
+                requestHideSelf(0)
+            }
+        }
+
+        override fun onKey(code: Int, isRepeat: Boolean) {
+            if (code == MyKeyboard.KEYCODE_SHIFT) {
+                // a controller button always toggles shift, so two quick presses must not turn on caps lock
+                keyboardView?.gamepadPressKey(code, isRepeat) { toggleShift(countsAsTap = false) }
+            } else {
+                keyboardView?.gamepadPressKey(code, isRepeat)
+            }
+        }
+
+        override fun onToggleCapsLock() {
+            // the symbols keyboards have no caps lock
+            if (keyboardMode == KEYBOARD_LETTERS) {
+                keyboardView?.gamepadToggleCapsLock()
+                lastShiftPressTS = 0
+            }
+        }
+
+        override fun onMoveCursor(right: Boolean) {
+            if (currentInputConnection != null) {
+                moveCursor(right)
+            }
+        }
+    })
+
     override fun onInitializeInterface() {
         super.onInitializeInterface()
         safeStorageContext.getSharedPrefs().registerOnSharedPreferenceChangeListener(this)
@@ -180,6 +225,24 @@ class SimpleKeyboardIME : InputMethodService(), OnKeyboardActionListener, Shared
         binding.keyboardHolder.post {
             ViewCompat.requestApplyInsets(binding.keyboardHolder)
         }
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        gamepadInputHandler.reset()
+        keyboardView?.cancelGamepadPress()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        return gamepadInputHandler.onKeyDown(event, isInputViewShown) || super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        return gamepadInputHandler.onKeyUp(event) || super.onKeyUp(keyCode, event)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        return gamepadInputHandler.onGenericMotionEvent(event, isInputViewShown) || super.onGenericMotionEvent(event)
     }
 
     override fun onPress(primaryCode: Int) {
@@ -251,6 +314,32 @@ class SimpleKeyboardIME : InputMethodService(), OnKeyboardActionListener, Shared
         return true
     }
 
+    /** Two presses that count as taps turn on caps lock if they are less than [SHIFT_PERM_TOGGLE_SPEED] apart. */
+    private fun toggleShift(countsAsTap: Boolean) {
+        if (keyboardMode == KEYBOARD_LETTERS) {
+            val isDoubleTap = countsAsTap && System.currentTimeMillis() - lastShiftPressTS < SHIFT_PERM_TOGGLE_SPEED
+            when {
+                keyboard!!.mShiftState == ShiftState.ON_PERMANENT -> keyboard!!.mShiftState = ShiftState.OFF
+                isDoubleTap -> keyboard!!.mShiftState = ShiftState.ON_PERMANENT
+                keyboard!!.mShiftState == ShiftState.ON_ONE_CHAR -> keyboard!!.mShiftState = ShiftState.OFF
+                keyboard!!.mShiftState == ShiftState.OFF -> keyboard!!.mShiftState = ShiftState.ON_ONE_CHAR
+            }
+
+            lastShiftPressTS = if (countsAsTap) System.currentTimeMillis() else 0
+        } else {
+            val keyboardXml = if (keyboardMode == KEYBOARD_SYMBOLS) {
+                keyboardMode = KEYBOARD_SYMBOLS_SHIFT
+                R.xml.keys_symbols_shift
+            } else {
+                keyboardMode = KEYBOARD_SYMBOLS
+                R.xml.keys_symbols
+            }
+            keyboard = constructKeyboard(keyboardXml, enterKeyType)
+            keyboardView!!.setKeyboard(keyboard!!)
+        }
+        keyboardView!!.invalidateAllKeys()
+    }
+
     override fun onKey(code: Int) {
         val inputConnection = currentInputConnection
         if (keyboard == null || inputConnection == null) {
@@ -272,29 +361,7 @@ class SimpleKeyboardIME : InputMethodService(), OnKeyboardActionListener, Shared
                 }
             }
 
-            MyKeyboard.KEYCODE_SHIFT -> {
-                if (keyboardMode == KEYBOARD_LETTERS) {
-                    when {
-                        keyboard!!.mShiftState == ShiftState.ON_PERMANENT -> keyboard!!.mShiftState = ShiftState.OFF
-                        System.currentTimeMillis() - lastShiftPressTS < SHIFT_PERM_TOGGLE_SPEED -> keyboard!!.mShiftState = ShiftState.ON_PERMANENT
-                        keyboard!!.mShiftState == ShiftState.ON_ONE_CHAR -> keyboard!!.mShiftState = ShiftState.OFF
-                        keyboard!!.mShiftState == ShiftState.OFF -> keyboard!!.mShiftState = ShiftState.ON_ONE_CHAR
-                    }
-
-                    lastShiftPressTS = System.currentTimeMillis()
-                } else {
-                    val keyboardXml = if (keyboardMode == KEYBOARD_SYMBOLS) {
-                        keyboardMode = KEYBOARD_SYMBOLS_SHIFT
-                        R.xml.keys_symbols_shift
-                    } else {
-                        keyboardMode = KEYBOARD_SYMBOLS
-                        R.xml.keys_symbols
-                    }
-                    keyboard = constructKeyboard(keyboardXml, enterKeyType)
-                    keyboardView!!.setKeyboard(keyboard!!)
-                }
-                keyboardView!!.invalidateAllKeys()
-            }
+            MyKeyboard.KEYCODE_SHIFT -> toggleShift(countsAsTap = true)
 
             MyKeyboard.KEYCODE_ENTER -> {
                 val imeOptionsActionId = getImeOptionsActionId()
