@@ -31,11 +31,11 @@ for pattern in /scripts/ /local/; do
   fi
 done
 
-mkdir -p local/dl local/toolchain local/android local/m2 "$GRADLE_USER_HOME"
+mkdir -p local/downloads local/toolchain local/android local/m2 "$GRADLE_USER_HOME"
 
-# Fetches a URL into local/dl under a name, unless a file of that name is there, and checks the file against its checksum either way: fetch URL sha256|sha1 CHECKSUM NAME. A download takes its name only once it is whole, and a file with the wrong checksum is set aside, so that the next run fetches it again.
+# Fetches a URL into local/downloads under a name, unless a file of that name is there, and checks the file against its checksum either way: fetch URL sha256|sha1 CHECKSUM NAME. A download takes its name only once it is whole, and a file with the wrong checksum is set aside, so that the next run fetches it again.
 fetch() {
-  file=local/dl/$4
+  file=local/downloads/$4
   if [ ! -f "$file" ]; then
     echo "fetching $1"
     curl -fL --retry 3 -sS -o "$file.part" "$1"
@@ -50,7 +50,7 @@ fetch() {
 
 # Unpacks an archive whose one top directory is named $2 to $3, which takes its name only once it is whole.
 unpack() {
-  unpacked=$(mktemp -d local/dl/unpacked.XXXXXX)
+  unpacked=$(mktemp -d local/downloads/unpacked.XXXXXX)
   case $1 in
     *.zip) unzip -q "$1" -d "$unpacked" ;;
     *) tar -C "$unpacked" -xf "$1" ;;
@@ -64,7 +64,7 @@ if [ ! -x "$JAVA_HOME/bin/java" ]; then
   major=${JDK_VERSION%%.*}
   archive=OpenJDK${major}U-jdk_x64_linux_hotspot_$(echo "$JDK_VERSION" | tr + _).tar.gz
   fetch "https://github.com/adoptium/temurin$major-binaries/releases/download/jdk-$(echo "$JDK_VERSION" | sed 's/+/%2B/')/$archive" sha256 "$JDK_SHA256" "$archive"
-  unpack "local/dl/$archive" "jdk-$JDK_VERSION" "$JAVA_HOME"
+  unpack "local/downloads/$archive" "jdk-$JDK_VERSION" "$JAVA_HOME"
 fi
 
 # A part of the SDK's revision, as the package itself records it, or nothing if it is not there.
@@ -76,7 +76,7 @@ command_line_tools=$ANDROID_HOME/cmdline-tools/latest
 if [ ! -x "$command_line_tools/bin/android" ]; then
   archive=commandlinetools-linux-${CMDLINE_TOOLS_BUILD}_latest.zip
   fetch "https://dl.google.com/android/repository/$archive" sha1 "$CMDLINE_TOOLS_SHA1" "$archive"
-  unpack "local/dl/$archive" cmdline-tools "$command_line_tools"
+  unpack "local/downloads/$archive" cmdline-tools "$command_line_tools"
 fi
 
 found=$(revision cmdline-tools/latest)

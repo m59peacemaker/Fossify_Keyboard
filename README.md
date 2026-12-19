@@ -15,7 +15,7 @@ It builds on x86-64 Linux, with a POSIX shell, git, curl, tar, unzip, sha256sum 
 ## What is where
 
 - `scripts/`, tracked on `devops`: `build-debug`; `check`, which runs what upstream's CI runs on a pull request; `gradle`, which runs any Gradle task, and which the other two go through; `setup.sh`, which `gradle` runs first, and which fetches what is missing; `pins.txt`, the versions; `env.sh`, the environment.
-- `local/`, untracked, and safe to delete at any time, since `setup.sh` and a build make it again: `local/toolchain`, the JDK and the Android SDK; `local/dl`, what was downloaded; `local/gradle` and `local/m2`, Gradle's distribution and dependencies; `local/android`, in place of `~/.android`; `local/build`, the APKs.
+- `local/`, untracked, and safe to delete at any time, since `setup.sh` and a build make it again: `local/toolchain`, the JDK and the Android SDK; `local/downloads`, what was downloaded; `local/gradle` and `local/m2`, Gradle's distribution and dependencies; `local/android`, in place of `~/.android`; `local/build`, the APKs.
 
 One thing in `local/` is not made again the same: the key debug builds are signed with, in `local/android`. After `local/` is deleted a debug build has a new key, and a device needs the earlier build uninstalled before it takes the new one.
 
