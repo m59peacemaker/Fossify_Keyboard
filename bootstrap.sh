@@ -2,7 +2,7 @@
 # Provision the toolchain pinned in versions.env into this directory.
 # Idempotent: re-run after changing a pin.
 #
-#   ./bootstrap.sh                             # asks about the Android SDK licenses
+#   ./bootstrap.sh                             # asks before accepting the Android SDK terms
 #   ./bootstrap.sh --accept-android-licenses   # accepts them without asking
 #
 # Needs only curl, tar, unzip and coreutils from the host.
@@ -80,17 +80,21 @@ else
 fi
 
 mkdir -p "$ANDROID_USER_HOME"
-sdkmanager="$cmdline_tools/bin/sdkmanager"
-if [ "$accept_licenses" = 1 ]; then
-    log "accepting Android SDK licenses (--accept-android-licenses)"
-    "$sdkmanager" --licenses < <(yes) > /dev/null
-else
-    log "review the Android SDK licenses"
-    "$sdkmanager" --licenses
+if [ ! -f "$ANDROID_HOME/licenses/android-sdk-license" ] && [ "$accept_licenses" != 1 ]; then
+    echo 'Installing Android SDK packages accepts the Android SDK terms:'
+    echo '  https://developer.android.com/studio/terms'
+    read -r -p 'Accept and continue? [y/N] ' answer
+    case "$answer" in
+        [yY]*) ;;
+        *) echo 'aborted' >&2; exit 1 ;;
+    esac
 fi
 
+# `android` replaces the deprecated sdkmanager. It records the acceptance in
+# $ANDROID_HOME/licenses, which also lets the Android Gradle plugin fetch
+# anything a build needs that is not listed in versions.env.
 log "installing SDK packages: $SDK_PACKAGES"
 # shellcheck disable=SC2086  # SDK_PACKAGES is a space-separated list
-"$sdkmanager" --install $SDK_PACKAGES
+"$cmdline_tools/bin/android" --no-metrics sdk install $SDK_PACKAGES
 
 log "done. Build with: $LOCAL_ROOT/gw assembleFossDebug"

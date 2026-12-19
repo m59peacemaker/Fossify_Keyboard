@@ -37,6 +37,17 @@ local/check                   # before opening a PR upstream
 
 After one online build, `local/gw --offline <task>` works without network.
 
+### What is not pinned
+
+- SDK packages are installed by Google's `android` CLI. The pinned
+  cmdline-tools only contain its launcher, which downloads the current CLI into
+  `android-user-home/` and keeps it updated. `bootstrap.sh` always passes
+  `--no-metrics`; run it by hand without that flag and it reports usage data.
+- Anything a build needs that `versions.env` does not list is fetched by the
+  Android Gradle plugin into `android-sdk/` on first use.
+- Gradle itself and the Maven dependencies are pinned by the source tree
+  (`gradle/wrapper`, `gradle/libs.versions.toml`), not here.
+
 ## Branches
 
 | Branch | Based on | Purpose |
