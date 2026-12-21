@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the debug APK of the branch that is checked out, and copies it to local/build: scripts/build-debug. It is the foss flavor, as upstream's CI builds it, signed with the debug key in local/android: the package org.fossify.keyboard.debug, which installs beside a released Fossify Keyboard.
+# scripts/build-debug: builds the debug APK of the branch that is checked out, and copies the APK to local/build. The APK is the foss flavor, which upstream's CI builds too, signed with the debug key in local/android. The APK's package is org.fossify.keyboard.debug, so a device installs the APK beside a released Fossify Keyboard.
 set -eu
 cd "$(dirname "$0")/.."
 scripts/gradle assembleFossDebug

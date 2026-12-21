@@ -1,4 +1,4 @@
 #!/bin/sh
-# Runs what upstream's CI runs on a pull request (FossifyOrg/.github, pr.yml): the unit tests, detekt and Android lint: scripts/check. More arguments go to Gradle.
+# scripts/check: runs what upstream's CI runs on a pull request (FossifyOrg/.github, pr.yml, read 2026-12-19): the unit tests, detekt and Android lint. Arguments after the command go to Gradle.
 set -eu
 exec "$(dirname "$0")/gradle" :app:testFossDebugUnitTest detekt lint "$@"
